@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Data and results (KCHS microdata may not be redistributed)
+*.sas7bdat
+*.xlsx
+*.csv
+*.pkl
