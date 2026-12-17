@@ -17,6 +17,8 @@ Revision Step 5. 2025 시간적 검증의 본 평가 (모델 학습 없음)
   R2-4  : 메인 모델의 2025 결과(AUROC CI, Brier, 보정 절편·기울기, 보정곡선, DCA)를 한 번에
   R2-5  : 개인변수만 모델 vs 지역지표 포함 모델 (판별·보정·순이익 차이와 CI)
   (기존 A5) 하위집단(연령·성별·소득) 성능
+  R1(Minor 10): 공정성 — 연령·성별·소득 외에 동/읍·면(도시·농촌), 주택유형(일반주택·아파트) 하위집단 추가
+               (두 변수는 모델 예측변수가 아님; Step 4 summary 모드로 예측파일에 포함)
 
 부트스트랩 방식
   - 시군구(signgu_code)를 복원추출 → 뽑힌 횟수를 그 시군구 응답자의 가중치로 사용
@@ -26,6 +28,11 @@ Revision Step 5. 2025 시간적 검증의 본 평가 (모델 학습 없음)
   - 95% CI = 백분위수(2.5%, 97.5%)
 
 예상 소요시간 (4코어 PC, B=1000): 약 40–80분  →  먼저 MODE="quick"(B=50, 몇 분)으로 오류 없는지 확인 권장
+실행 모드
+  python step5_temporal_validation.py quick     : B=50 점검용
+  python step5_temporal_validation.py full      : B=1000 전체 (Table 1–2, Fig. 2–3, Table S5–S9)
+  python step5_temporal_validation.py subgroup  : 하위집단(Table S8)만 B=1000으로 계산 → Step5_subgroups.xlsx
+     (부트스트랩 난수 순서가 full과 같아 기존 하위집단 결과가 그대로 재현됨)
 출력 (OUT_DIR)
   - Step5_results.xlsx : 시트별 결과 (아래 save_excel 참고)
   - Fig_calibration.png/.pdf, Fig_DCA.png/.pdf (300 dpi)
@@ -44,7 +51,7 @@ warnings.filterwarnings("ignore")
 # ======================================================================================
 # 0. 설정
 # ======================================================================================
-MODE = "full"                       # "quick"(B=50, 점검용) → "full"(B=1000, 최종)
+MODE = "full"                       # "quick"(B=50, 점검용) → "full"(B=1000, 최종); "subgroup"(하위집단만)
 if len(sys.argv) > 1:
     MODE = sys.argv[1]
 B = 50 if MODE == "quick" else 1000
@@ -204,9 +211,47 @@ def subgroups(d):
     sg[("Sex", "Male")] = (sx == 1).to_numpy(); sg[("Sex", "Female")] = (sx == 2).to_numpy()
     for lv, lab in [("2M_less", "< 2M KRW"), ("2M-4M", "2M–4M KRW"), ("4M-6M", "4M–6M KRW"), ("6M+", "≥ 6M KRW")]:
         sg[("Household income", lab)] = (d["income"].astype(str).str.strip() == lv).to_numpy()
+    # 도시·농촌 (dong_ty_code: 1 동, 2 읍·면), 주택유형 (house_ty_code: 1 일반주택, 2 아파트) — 모델 예측변수 아님
+    for v in ("dong_ty_code", "house_ty_code"):
+        assert v in d.columns, (f"{v}가 예측파일에 없습니다. Step 4를 'summary' 모드로 다시 실행해 "
+                                f"예측파일을 새로 만드세요 (모델 재학습 없음).")
+    dg = pd.to_numeric(d["dong_ty_code"], errors="coerce")
+    sg[("Area", "Urban (dong)")] = (dg == 1).to_numpy(); sg[("Area", "Rural (eup/myeon)")] = (dg == 2).to_numpy()
+    ht = pd.to_numeric(d["house_ty_code"], errors="coerce")
+    sg[("Housing type", "Non-apartment")] = (ht == 1).to_numpy(); sg[("Housing type", "Apartment")] = (ht == 2).to_numpy()
     for k, v in sg.items():
         assert v.sum() > 0, f"하위집단 {k}에 해당자가 없습니다. 코드값을 확인하세요."
+    for var in ("Area", "Housing type"):
+        tot = sum(int(v.sum()) for k, v in sg.items() if k[0] == var)
+        print(f"  {var}: 하위집단 합계 {tot:,} / 전체 {len(d):,}" + ("" if tot == len(d) else "  ← 코드값 확인 필요"))
     return sg
+
+def run_subgroup_bootstrap(y, cl, models, sg):
+    """하위집단만 계산. 난수 사용 순서가 run_bootstrap과 같아 같은 부트스트랩 표본이 재현됨."""
+    G = cl.max() + 1
+    rng = np.random.default_rng(SEED)
+    ones = np.ones_like(y)
+    point_sg = {k: metrics_w(models[MAIN], y, ones * m) for k, m in sg.items()}
+    reps_sg = {k: [] for k in sg}
+    t0 = time.time()
+    for b in range(B):
+        cnt = np.bincount(rng.integers(0, G, G), minlength=G)
+        wb = cnt[cl].astype(float)
+        for k, m in sg.items():
+            reps_sg[k].append(metrics_w(models[MAIN], y, wb * m))
+        if (b + 1) % max(1, B // 20) == 0:
+            el = time.time() - t0
+            print(f"  bootstrap {b+1}/{B}  경과 {el/60:.1f}분, 남은 예상 {el/(b+1)*(B-b-1)/60:.1f}분", flush=True)
+    return point_sg, {k: pd.DataFrame(v) for k, v in reps_sg.items()}
+
+def subgroup_table(y, sg, point_sg, reps_sg):
+    rows = []
+    for k, m in sg.items():
+        r = {"Variable": k[0], "Level": k[1], "n": int(m.sum()), "Prevalence": float(y[m].mean())}
+        for mtr in ["AUROC", "Brier", "CITL", "Slope", "OE"]:
+            lo, hi = ci(reps_sg[k][mtr]); r[mtr] = point_sg[k][mtr]; r[f"{mtr}_lo"] = lo; r[f"{mtr}_hi"] = hi
+        rows.append(r)
+    return pd.DataFrame(rows)
 
 # ======================================================================================
 # 3. 부트스트랩
@@ -397,13 +442,7 @@ def save_excel(d, y, wt, models, res, sg):
     dkey = dca_key_table(point, reps, point_all, reps_all)
     dcurve = dca_curve_table(d, y, wt, models)
     # 하위집단
-    sgrows = []
-    for k, m in sg.items():
-        r = {"Variable": k[0], "Level": k[1], "n": int(m.sum()), "Prevalence": float(y[m].mean())}
-        for mtr in METRICS:
-            lo, hi = ci(reps_sg[k][mtr]); r[mtr] = point_sg[k][mtr]; r[f"{mtr}_lo"] = lo; r[f"{mtr}_hi"] = hi
-        sgrows.append(r)
-    sgdf = pd.DataFrame(sgrows)
+    sgdf = subgroup_table(y, sg, point_sg, reps_sg)
     # 임계값별 분류지표
     crows = []
     for (n, t), v in point_cls.items():
@@ -441,6 +480,15 @@ if __name__ == "__main__":
     d, y, wt, cl, models = load()
     assert MAIN in models, f"{MAIN} 예측확률이 없습니다."
     sg = subgroups(d)
+    if MODE == "subgroup":                                   # 하위집단(Table S8)만 다시 계산
+        point_sg, reps_sg = run_subgroup_bootstrap(y, cl, models, sg)
+        sgdf = subgroup_table(y, sg, point_sg, reps_sg)
+        sgdf.to_excel(OUT_DIR + "Step5_subgroups.xlsx", sheet_name="Subgroups_main", index=False)
+        pd.set_option("display.width", 220)
+        print(sgdf[["Variable", "Level", "n", "Prevalence", "AUROC", "AUROC_lo", "AUROC_hi", "Slope",
+                    "OE", "OE_lo", "OE_hi"]].round(3).to_string(index=False))
+        print("\n저장 완료:", OUT_DIR + "Step5_subgroups.xlsx")
+        sys.exit(0)
     res = run_bootstrap(d, y, wt, cl, models, sg)
     perf_u, diff, dkey = save_excel(d, y, wt, models, res, sg)
     plot_calibration(y, models)

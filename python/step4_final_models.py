@@ -81,7 +81,8 @@ ALL_ALGS = ["Logistic", "Lasso", "ElasticNet", "NaiveBayes", "CART",
             "LightGBM", "XGBoost", "MLP", "ExtraTrees", "RandomForest", "CatBoost"]
 
 # Step 5(하위집단·가중 분석)에서 쓸 변수 — 예측확률 파일에 함께 저장
-KEEP_VARS = ["signgu_code", "kstrata", "SPOT_NO", "wt_p", "age_10", "sex", "income"]
+KEEP_VARS = ["signgu_code", "kstrata", "SPOT_NO", "wt_p", "age_10", "sex", "income",
+             "dong_ty_code", "house_ty_code"]   # 동/읍·면, 주택유형 (R1 Minor 10: 공정성 하위집단)
 
 # ======================================================================================
 # 1. 자료 및 변수 (Step 3과 동일한 더미 규칙 + 우울증상 mt_b0100 추가)
@@ -270,8 +271,11 @@ def run(df24, df25, X24, y24, g24, X25, y25):
 
 def summarize(df25, y25):
     rows, pred = [], pd.DataFrame({"y": y25.values})
+    lower = {c.lower(): c for c in df25.columns}
     for c in KEEP_VARS:
-        pred[c] = df25[c].values
+        src = c if c in df25.columns else lower.get(c.lower())     # 대소문자 차이 허용 (예: DONG_TY_CODE)
+        assert src is not None, f"2025 자료에 {c} 변수가 없습니다."
+        pred[c] = df25[src].values
     for fs, alg in job_list():
         f = fname(fs, alg)
         if not os.path.exists(f):
