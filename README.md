@@ -49,8 +49,8 @@ requirements.txt
 | 1b | `sas/step1b_raoscott_outcome.sas` | – | Rao–Scott χ² in Table S2 |
 | 2 | `python/step2_smote_check.py` | – | SMOTE diagnostics (Section 3.7) |
 | 3 | `python/step3_nested_cv.py` | `probe` → `run` (→ `summary`) | Tables S3–S4; pre-specified selection of the main algorithm |
-| 4 | `python/step4_final_models.py` | `run` (or `summary`) | final hyperparameters (Table S3, continued); 2025 predictions |
-| 5 | `python/step5_temporal_validation.py` | `quick` (B = 50, check) → `full` (B = 1,000) | Tables 1–2; Figs. 2–3; Tables S5–S9 |
+| 4 | `python/step4_final_models.py` | `run` (or `summary`: rebuilds the prediction file from saved models) | final hyperparameters (Table S3, continued); 2025 predictions |
+| 5 | `python/step5_temporal_validation.py` | `quick` (B = 50, check) → `full` (B = 1,000); `subgroup` (Table S8 only) | Tables 1–2; Figs. 2–3; Tables S5–S9 |
 | 6 | `python/step6_sensitivity.py` | (optional `quick`) | Tables S10–S12; Fig. S1 |
 | 7 | `python/step7_interpretability.py` | (optional `quick`) | Fig. 4; Tables S13–S15; Figs. S2–S3 |
 | – | `python/export_final_model.py` | – | `models/CatBoost_main_Practical.cbm` |
